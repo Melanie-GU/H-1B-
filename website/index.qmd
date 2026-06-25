@@ -1,0 +1,859 @@
+---
+title: "Uncovering Inequities and Abuses in the H-1B Lottery System"
+author: Qiyue Gu, Binghui Ni, Jiaqi Wei, Yiqin Zhou (DSAN 5200 - Group 10)
+format: 
+    html:
+        embed-resources: false
+        toc: true
+        css: style.css
+---
+
+
+## Introduction
+
+The H-1B visa is a non-immigrant work visa that allows U.S. companies to employ **foreign professionals**. This visa offers international students an opportunity to enter the U.S. labor market. However, due to the overwhelming number of applications, a lottery system is used to select applicants. For international students in the U.S., the H-1B visa represents not only the beginning of their professional careers but also the stability of their immigration status.
+
+In examining the H-1B visa application process, we identified a potential issue: **multiple submissions** may undermine the fairness of the selection process. Specifically, multiple employers may submit applications for the same employee, which could increase that applicant’s chances of being selected. To explore this issue further, we use data visualization techniques to **uncover potential patterns and features in the lottery process**. This analysis aims to provide insights that could assist government agencies in identifying irregular applications.
+
+
+### H-1B Visa Application Process
+
+![H-1B Lottery Timeline for 2025-2026  Source:VisaNation Law Group](embed/25-26-H1B-timeline.png){ width=85% }
+
+The H-1B visa application process is relatively complex, involving several key steps:
+
+**1. Job Offer:** First, applicants must secure a job offer from a U.S. employer. The job must meet the criteria for H-1B eligibility.
+
+**2. Employer Petition:** Once the applicant has a job offer, the employer submits an H-1B petition to the U.S. Citizenship and Immigration Services (USCIS). The employer must demonstrate that the position requires specialized skills and that hiring a foreign worker is necessary.
+
+**3. Lottery Selection:** Given the limited number of H-1B visas available each year, the U.S. government allocates a total of **85,000** visa slots: **65,000 for regular applicants** and an additional **20,000 for applicants holding a master's degree or higher** from a U.S. institution.
+
+**4. Adjudication:** After being selected in the lottery, the employer submits additional documentation to USCIS for review. USCIS examines the application to ensure it meets the necessary criteria, ultimately deciding whether to approve or deny the petition.
+
+**5. Visa Issuance:** If the application is approved, the applicant typically must attend a visa interview. If the applicant already holds F-1 or OPT status, they can transition directly to H-1B status without an interview.
+
+For the purposes of this study, we focus primarily on the **lottery and adjudication** process. 
+
+
+### Data Source
+
+After filing a lawsuit under the Freedom of Information Act, Bloomberg News obtained data from the Department of Homeland Security regarding all H-1B lottery submissions, selections, and applications from 2021 to 2024. The <a href="https://github.com/BloombergGraphics/2024-h1b-immigration-data/tree/main">**Bloomberg GitHub**</a> provides the data we are using. A sample of the data is provided below, and you can interact with it using sorting and filtering features.
+
+<iframe src="embed/table.html" width="100%" height=650px style="border:none;"></iframe>
+
+The data includes an indicator identifying multiple submissions for each applicant. A value of 1 indicates that an applicant has submitted multiple applications through different employers. To detect potentially irregular companies involved in such practices, we define a **"red flag company"** as one where more than 50% of its sponsored applicants have an indicator value of 1 in a given year. If a company is identified as a red flag, it indicates that the company has sponsored a large proportion of applicants who submitted multiple applications and is likely a placement agency, a shell company, or similar.
+
+
+## Overview of Trends
+
+Let’s first examine the overall trends in the lottery and adjudication process.
+
+```{python}
+#| echo: false
+
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Load the dataset
+df = pd.read_csv("data/data.csv")
+df['is_selected'] = df['status_type'] == 'SELECTED'
+
+# Group by lottery_year, calculate total and selected count
+grouped = df.groupby('lottery_year').agg(
+    total_count=('status_type', 'count'),
+    selected_count=('is_selected', 'sum')
+).reset_index()
+
+# Calculate percentages
+grouped['selected_pct'] = grouped['selected_count'] / grouped['total_count']
+grouped['other_pct'] = 1 - grouped['selected_pct']
+
+# Plot
+fig, ax = plt.subplots(figsize=(7, 4))
+
+years = grouped['lottery_year'].astype(int)  # ensure integer
+selected = grouped['selected_pct']
+not_selected = grouped['other_pct']
+
+# Create stacked bar chart
+ax.bar(years, selected, label='Selected', color='#F95454')
+ax.bar(years, not_selected, bottom=selected, label='Not Selected', color='#77CDFF')
+
+# Formatting
+ax.set_title('Lottery Process: Trends of Selection vs. Non-Selection Percentages', fontsize=14)
+ax.set_xlabel('Year')
+ax.set_ylabel('Percentage')
+
+# XY-axis
+ax.set_xticks(years)
+ax.set_xticklabels(years)
+yticks = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+ax.set_yticks(yticks)
+ax.set_yticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+
+# Remove unnecessary spines
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+ax.spines['left'].set_color('black')
+ax.spines['bottom'].set_color('black')
+
+# Legend and grid
+ax.legend()
+plt.grid(axis='y', linestyle='--', alpha=0.5)
+
+# Add percentage labels
+for x, pct in zip(years, selected):
+    ax.text(
+        x, 
+        pct -0.02,  
+        f"{int(pct * 100)}%", 
+        ha='center', 
+        va='top',      
+        color='black',
+        fontsize=12
+    )
+
+plt.tight_layout()
+plt.show()
+
+```
+
+From the stacked bar plot, we can observe that the proportion of applicants selected in the lottery was 44% in 2021 and 43% in 2022. However, in 2023 and 2024, this **selection rate decreased** to 26% and 24%, respectively. This indicates an increase in the number of applicants, resulting in a lower probability of selection during the lottery process.
+
+
+```{python}
+#| echo: false
+
+# Load the dataset
+df = pd.read_csv("data/data.csv")
+df = df.dropna(subset=['FIRST_DECISION'])
+df['is_approved'] = df['FIRST_DECISION'] == 'Approved'
+
+# Group and compute rates
+grouped = df.groupby('lottery_year').agg(
+    total=('FIRST_DECISION','count'),
+    approved=('is_approved','sum')
+).reset_index()
+grouped['approved_rate'] = grouped['approved'] / grouped['total']
+
+# Prepare data
+years = grouped['lottery_year'].astype(int)
+rates = grouped['approved_rate']
+
+# Create figure
+fig, ax = plt.subplots(figsize=(7, 4))  # 700×400px at 100dpi
+
+# Plot filled area
+ax.fill_between(years, rates, color='#77CDFF', alpha=0.3, step='mid')
+
+# Plot line + markers
+ax.plot(years, rates, '-o', color='#77CDFF', markersize=8, linewidth=3)
+
+# Add text labels under each marker
+for x, y in zip(years, rates):
+    ax.text(
+        x, 
+        y - 0.05,                        # slightly below the marker
+        f"{y:.1%}",                      # e.g. "45.3%"
+        ha='center', 
+        va='top',                        # text bottom at this y
+        fontsize=12,
+        color='black'
+    )
+
+# Formatting
+ax.set_title('Adjudication Process: Approval Rate Trends', fontsize=16, pad=15)
+ax.set_xlabel('Year', fontsize=12)
+ax.set_ylabel('Approved Rate', fontsize=12)
+
+# X‐axis ticks as integers
+ax.set_xticks(years)
+ax.set_xticklabels(years)
+
+# Y‐axis from 0 to 1, ticks at 0%, 20%, …, 100%
+ax.set_ylim(0, 1)
+ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+ax.set_yticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+
+# Grid and spines
+ax.grid(axis='y', linestyle='--', alpha=0.5)
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+
+plt.tight_layout()
+plt.show()
+
+```
+
+The plot above shows that the approval rate in the adjudication process from 2021 to 2024 is consistently above 96%. This suggests that the adjudication process mainly serves as a review of documentation, and **the lottery is the key stage for selecting applicants**.
+
+
+```{python}
+#| echo: false
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patheffects as path_effects
+
+# ===== 1. Load and preprocess data =====
+df = pd.read_csv('data/data.csv')
+df['lottery_year'] = pd.to_numeric(df['lottery_year'], errors='coerce')
+df_valid = df[df['lottery_year'].between(2021, 2024)].copy()
+
+# ===== 2. Aggregate key statistics =====
+yearly_stats = df_valid.groupby('lottery_year').agg(
+    total_entries=('lottery_year', 'count'),
+    multiple_registrations=('ben_multi_reg_ind', lambda x: (x == 1).sum())
+).reset_index()
+
+approved_multiple = df_valid[
+    (df_valid['ben_multi_reg_ind'] == 1) & 
+    (df_valid['FIRST_DECISION'] == 'Approved')
+].groupby('lottery_year').size().reset_index(name='approved_multiple')
+
+yearly_stats = yearly_stats.merge(approved_multiple, on='lottery_year', how='left')
+yearly_stats['approved_multiple'] = yearly_stats['approved_multiple'].fillna(0).astype(int)
+
+# ===== 3. Prepare data for plotting =====
+bar_color = '#EF5C5C'
+years = yearly_stats['lottery_year']
+total = yearly_stats['total_entries'] / 1000
+multiple = yearly_stats['multiple_registrations'] / 1000
+approved = yearly_stats['approved_multiple'] / 1000
+x = np.arange(len(years))
+bar_width = 0.95
+
+# ===== 4. Create figure and layout =====
+fig, axs = plt.subplots(2, 1, figsize=(6.5, 6.8), dpi=100,
+                        gridspec_kw={'height_ratios': [2.2, 1]})
+plt.subplots_adjust(hspace=0.45)
+
+# ===== Upper Plot: Multiple Registrations =====
+ax = axs[0]
+bars = ax.bar(x, multiple, color=bar_color, width=bar_width, zorder=2)
+
+# Dashed line indicating total entries
+for i in range(len(x)):
+    height = total[i]
+    left = x[i] - bar_width/2
+    right = x[i] + bar_width/2
+
+    ax.plot([left, right], [height, height], linestyle=(0, (3, 3)),
+            color='black', linewidth=0.9, zorder=3)
+
+    if i > 0:
+        prev_height = total[i-1]
+        prev_right = x[i-1] + bar_width/2
+        ax.plot([prev_right, left], [prev_height, prev_height], linestyle=(0, (3, 3)),
+                color='black', linewidth=0.9, zorder=3)
+        ax.plot([left, left], [prev_height, height], linestyle=(0, (3, 3)),
+                color='black', linewidth=0.9, zorder=3)
+
+# Text annotations with white stroke
+text1 = ax.text(x[0]-0.6, total.max()*0.45, 'TOTAL LOTTERY\nAPPLICATIONS',
+                fontsize=7.5, fontweight='bold', ha='left', va='center', color='black')
+text1.set_path_effects([path_effects.withStroke(linewidth=1, foreground='white')])
+
+text2 = ax.text(x[0]-0.6, multiple.max()*0.35, 'MULTIPLE\nREGISTRATIONS',
+                fontsize=7.5, fontweight='bold', ha='left', va='center', color='black')
+text2.set_path_effects([path_effects.withStroke(linewidth=1, foreground='white')])
+
+# Axis settings
+ax.set_xticks(x)
+ax.set_xticklabels(years, fontsize=10, fontweight='bold')
+ax.set_ylim(0, total.max()*1.1)
+ax.yaxis.set_label_position("right")
+ax.yaxis.tick_right()
+ax.set_ylabel("Applications (K)", fontsize=9, fontweight='bold', labelpad=10, rotation=270, va='bottom')
+
+# Remove borders
+ax.spines['left'].set_visible(False)
+ax.spines['top'].set_visible(False)
+
+# ===== Lower Plot: Approved Multiple Registrations =====
+ax2 = axs[1]
+ax2.bar(x, approved, color=bar_color, width=bar_width, zorder=2)
+
+# Explanatory annotation
+ax2.text(-1, approved.max()*0.65,
+         'ESTIMATE OF VISAS\nOBTAINED BY\nMULTIPLE-REGISTRATION ABUSE',
+         fontsize=7.5, fontweight='bold', ha='left', va='center', color='black')
+
+# Axis settings
+ax2.set_xticks(x)
+ax2.set_xticklabels(years, fontsize=10, fontweight='bold')
+ax2.set_ylim(0, approved.max()*1.1)
+ax2.yaxis.set_label_position("right")
+ax2.yaxis.tick_right()
+ax2.set_ylabel("Selecteds (K)", fontsize=9, fontweight='bold', labelpad=10, rotation=270, va='bottom')
+ax2.spines['left'].set_visible(False)
+ax2.spines['top'].set_visible(False)
+
+# Overall figure title
+fig.suptitle('Duplicate Applications Boomed',
+             fontsize=13, fontweight='bold', y=0.985)
+
+plt.tight_layout(rect=[0, 0, 1, 0.95])
+plt.show()
+
+```
+
+The dashed line in the upper chart represents the trend in the total number of submissions from 2021 to 2024, while the red bars indicate the number of applicants involved in multiple submissions. The lower chart shows the number of visas granted to applicants who participated in multiple submissions. 
+
+Although the total number of submissions has increased significantly, a comparison reveals that this growth is not due to a surge in the actual number of applicants, but rather a **result of more individuals engaging in multiple submissions**.
+In 2023, USCIS recognized this issue and began issuing Requests for Evidence (RFEs). In response to these concerns, the agency plans to reform the lottery process in 2025, shifting from a registration-based system to an individual-based selection system.
+
+After identifying the overall trends, we now investigate which features exhibit significant differences between normal companies and red flag companies. This analysis will help us further detect potentially problematic companies.
+
+
+## Individual-Level Features: Salary
+
+```{python}
+#| echo: false
+#| warning: false
+#| message: false
+
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+# ===== 1. Load and preprocess data =====
+df = pd.read_csv('data/data.csv')
+df["BEN_COMP_PAID"] = pd.to_numeric(df["BEN_COMP_PAID"], errors='coerce')
+df["wage_k"] = df["BEN_COMP_PAID"] / 1000
+df["company_type"] = df["red_flag"].apply(lambda x: "Red Flag Companies" if x == 1 else "Normal Companies")
+
+years = sorted(df["lottery_year"].dropna().unique())
+colors = {"Normal Companies": "#77CDFF", "Red Flag Companies": "#F95454"}
+company_types = ["Normal Companies", "Red Flag Companies"]
+
+# ===== 2. Create subplots =====
+fig = make_subplots(rows=2, cols=1, shared_xaxes=True, shared_yaxes=True,
+                    row_heights=[1, 1], vertical_spacing=0.18)
+
+traces = []
+buttons = []
+trace_idx = 0
+year_trace_map = {}
+
+# ===== 3. Create all traces and per-year annotation sets =====
+for i, year in enumerate(years):
+    current_traces = []
+    current_annotations = []
+
+    for j, company in enumerate(company_types):
+        subset = df[(df["lottery_year"] == year) & (df["company_type"] == company)]
+        median = int(subset["wage_k"].median()) if not subset.empty else 0
+
+        # Histogram
+        bin_start = 0
+        bin_end = 300
+        bin_size = 10
+
+        subset["customdata"] = np.floor(subset["wage_k"] / bin_size + 1) * bin_size
+
+        fig.add_trace(
+            go.Histogram(
+                x=subset["wage_k"],
+                autobinx=False,
+                xbins=dict(start=0, end=300, size=10),
+                marker_color=colors[company],
+                opacity=1,
+                showlegend=False,
+                visible=(i == 0),
+                hovertemplate="Salary range: %{x:.0f}K - %{x:.0f+10}K<br>Number of applicants: %{y:,}<extra></extra>"
+            ),
+            row=j+1, col=1
+        )
+        current_traces.append(trace_idx)
+        trace_idx += 1
+
+        # Median line
+        fig.add_trace(
+            go.Scatter(
+                x=[median, median],
+                y=[0, 12000],
+                mode="lines",
+                line=dict(color="black", width=1),
+                showlegend=False,
+                visible=(i == 0),
+                hoverinfo="skip"
+            ),
+            row=j+1, col=1
+        )
+        current_traces.append(trace_idx)
+        trace_idx += 1
+        
+        # Median annotation
+        current_annotations.append(dict(
+            x=median,
+            y=10000,
+            text=f"◄ ${median}K",
+            showarrow=False,
+            font=dict(size=11, color="black"),
+            xanchor="center",
+            xshift=22,
+            yanchor="bottom",
+            xref=f"x{'' if j==0 else '2'}",
+            yref=f"y{'' if j==0 else '2'}",
+            visible=True
+        ))
+
+
+    fixed_annotation = dict(
+        text="Number of H-1B Selected Applicants",
+        xref="paper", yref="paper",
+        x=-0.19, y=0.5,
+        textangle=-90,
+        font=dict(size=12),
+        showarrow=False,
+        visible=True
+    )
+
+    year_trace_map[year] = (current_traces, current_annotations + [fixed_annotation])
+
+# ===== 4. Create buttons =====
+for year in years:
+    visibility = [False] * trace_idx
+    indices, annos = year_trace_map[year]
+
+    for idx in indices:
+        visibility[idx] = True
+
+    buttons.append(dict(
+        label=str(year),
+        method="update",
+        args=[
+            {"visible": visibility},
+            {
+                "annotations": annos,
+                "title.text": f"<b>Distribution of Salaries for {year} H-1B Selected Applicants</b>"
+            }
+        ]
+    ))
+
+# ===== 5. Layout =====
+fig.update_layout(
+    height=600,
+    width=720,
+    barmode="overlay",
+    bargap=0.05,
+    template="simple_white",
+    title=dict(
+        text=f"<b>Distribution of Salaries for {years[0]} H-1B Selected Applicants</b>", 
+        x=0.07,
+        y=0.995,
+        xanchor="left",
+        yanchor="top",
+        font=dict(size=16, family="Arial", color="black")
+    ),
+    xaxis=dict(title_text="Salary(k)", range=[0, 300], tickvals=[0, 100, 200, 300]),
+    xaxis2=dict(title_text="Salary(k)", range=[0, 300], tickvals=[0, 100, 200, 300]),
+    yaxis=dict(range=[0, 12000], tickvals=[0, 4000, 8000, 12000], tickformat=","),
+    yaxis2=dict(range=[0, 12000], tickvals=[0, 4000, 8000, 12000], tickformat=","),
+    annotations=year_trace_map[years[0]][1], 
+    updatemenus=[dict(
+        type="buttons",
+        direction="down",
+        buttons=buttons,
+        x=1.02,
+        xanchor="left",
+        y=0.95,
+        yanchor="top",
+        showactive=True,
+        bgcolor="white",
+        bordercolor="lightgray",
+        borderwidth=1
+    )]
+)
+
+for i, company in enumerate(company_types):
+    fig.update_yaxes(
+        title=dict(text=company, font=dict(size=12), standoff=110),
+        row=i+1, col=1
+    )
+
+fig.show()
+
+```
+
+The chart above shows the salary distribution of applicants submitted by normal companies, while the lower chart represents those from red flag companies. The vertical line indicates the median salary. 
+
+From 2021 to 2022, the median salary difference between normal companies and red flag companies was relatively small, around $7K to $9K. However, In 2023 and 2024, this gap expanded significantly to approximately $20K. This widening salary gap suggests a growing disparity between normal and red flag companies in terms of wage offerings.
+
+Upon further analysis of the distribution patterns year by year, normal companies showed a clear rightward shift in their salary distributions, indicating an overall rise in wage levels and job quality. This trend aligns with the general economic growth in the U.S. On the other hand, the salary distribution of red flag companies remained mostly stagnant, with a **heavy concentration in lower wage ranges**. This suggests that red flag companies are engaged in **bulk submissions** and primarily offer **template-based positions** to **game the system**.
+
+
+## Company-Level Features: Size
+
+```{python}
+#| echo: false
+
+import pandas as pd
+import numpy as np
+import altair as alt
+
+# Load data
+df = pd.read_csv("data/data.csv")
+
+# Filter for target years
+df = df[df["lottery_year"].between(2021, 2024)]
+
+# Create EMP_SIZE_GROUP with 4 bins
+bins = [0, 100, 1000, 10000, float("inf")]
+labels = ["0–100", "101–1K", "1K–10K", "10K+"]
+df["EMP_SIZE_GROUP"] = pd.cut(df["NUM_OF_EMP_IN_US"], bins=bins, labels=labels)
+
+# Drop NAs
+df = df.dropna(subset=["EMP_SIZE_GROUP", "FEIN", "lottery_year", "red_flag"])
+
+# Create readable company type labels
+df["Company Type"] = df["red_flag"].map({0: "Normal", 1: "Red Flag"})
+
+# ----------------------------------------
+# Bar Chart – Total company counts by Company Type for each year
+# ----------------------------------------
+
+# Use FEIN for distinct companies
+year_group = df.drop_duplicates(subset=["FEIN", "lottery_year", "red_flag"]).groupby(
+    ["lottery_year", "Company Type"], observed=False
+).size().reset_index(name="num_companies")
+
+# Altair 5 selection_point
+year_select = alt.selection_point(fields=["lottery_year"], name="Select")
+
+# Bar chart
+bar = alt.Chart(year_group).mark_bar().encode(
+    x=alt.X("lottery_year:O", title="Year", axis=alt.Axis(labelAngle=0)),
+    y=alt.Y("num_companies:Q", title="Number of Companies"),
+    color=alt.condition(
+    year_select,
+    alt.Color(
+        "Company Type:N",
+        title="Company Type",
+        scale=alt.Scale(domain=["Normal", "Red Flag"], range=["#77CDFF", "#F95454"])
+    ),
+    alt.value("gainsboro")
+    ),
+    tooltip=["lottery_year:O", "Company Type:N", "num_companies:Q"]
+).add_params(
+    year_select
+).properties(
+    height=200,
+    width=540,
+    title="Company Type Counts by Year"
+)
+
+# ----------------------------------------
+# Bubble Chart – Registration stats by size, company type, and selected year
+# ----------------------------------------
+
+bubble_df = df.groupby(["lottery_year", "Company Type", "EMP_SIZE_GROUP"], observed=False).agg(
+    num_registrations=("FEIN", "count"),
+    num_companies=("FEIN", "nunique")
+).reset_index()
+
+bubble_df["avg_regs_per_company"] = (
+    bubble_df["num_registrations"] / bubble_df["num_companies"]
+)
+
+bubble = alt.Chart(bubble_df).transform_filter(
+    year_select
+).mark_circle().encode(
+    x=alt.X(
+        "EMP_SIZE_GROUP:N",
+        title="Company Size Group",
+        sort=["0–100", "101–1K", "1K–10K", "10K+"],
+        axis=alt.Axis(labelAngle=0)
+    ),
+    y=alt.Y(
+    "num_registrations:Q",
+    title="Total Registrations",
+    scale=alt.Scale(domain=[0, 30000])
+    ),
+    size=alt.Size("num_companies:Q", title="Number of Companies",
+                  scale=alt.Scale(range=[100, 2500])),
+    color=alt.Color(
+    "Company Type:N",
+    title="Company Type",
+    scale=alt.Scale(domain=["Normal", "Red Flag"], range=["#77CDFF", "#F95454"])
+    ),
+    tooltip=[
+        alt.Tooltip("EMP_SIZE_GROUP:N", title="Size Group"),
+        alt.Tooltip("Company Type:N", title="Company Type"),
+        alt.Tooltip("num_companies:Q", title="Number of Companies"),
+        alt.Tooltip("num_registrations:Q", title="Registrations"),
+        alt.Tooltip("avg_regs_per_company:Q", format=".2f", title="Avg Registrations/Company")
+    ]
+).properties(
+    height=250,
+    width=540,
+    title="H1B Registrations by Company Size"
+)
+
+
+# ----------------------------------------
+# Combine and Export
+# ----------------------------------------
+final_chart = bar & bubble
+final_chart
+
+```
+
+The stacked bar plot above displays the annual number of normal and red flag companies. We observe that the number of red flag companies has increased over the four years.
+
+You can interact with the bubble chart below by clicking on the bars above to select a specific year. The corresponding bubble chart will then display the relationship between company size and the total number of submissions for that selected year. The size of each bubble represents the number of companies of that size, and the color indicates the company type. 
+
+Throughout the four years, we see that for **normal companies**, the company size distribution remains fairly even, with no significant variation in the number of companies across different sizes. Additionally, there is a clear **positive correlation between company size and the total number of submissions**. This means that larger companies with more employees tend to submit more applications, which is consistent with expectations.
+
+However, the pattern for **red flag companies** is the opposite. For most red flag companies, the company size is **less than 100 employees**. Despite this, these small companies submitted a **disproportionately large number of applications**. This highly irregular pattern clearly suggests that red flag companies are likely engaging in fraudulent behavior. These small companies, despite their limited number of employees, are submitting an unusually high volume of H-1B applications.
+
+
+## Geographical Distribution
+
+```{python}
+#| echo: false
+
+import plotly.graph_objects as go
+
+employment_df = pd.read_csv("data/employment_data.csv")
+employment_df['state'] = employment_df['state'].str.upper()
+
+years = sorted(df['lottery_year'].dropna().unique())
+
+def get_scaled_counts_by_state(df_main, emp_df, year, flag_value):
+    company_counts = (
+        df_main[(df_main['lottery_year'] == year) & (df_main['red_flag'] == flag_value)]
+        .groupby('state')['FEIN'].nunique()
+        .reset_index(name='unique_employers')
+    )
+    emp_year = emp_df[['state', str(year)]].rename(columns={str(year): 'employment'})
+    merged = company_counts.merge(emp_year, on='state', how='left')
+    merged['scaled'] = (merged['unique_employers'] / merged['employment']) * 1000000
+    return merged[['state', 'scaled']]
+
+# 5. Create Plotly structure
+fig_dict = {
+    "data": [],
+    "layout": {
+        "geo": dict(scope='usa', domain={'x': [0, 0.48], 'y': [0, 1]}),
+        "geo2": dict(scope='usa', domain={'x': [0.52, 1], 'y': [0, 1]}),
+        "title_text": "Red Flag vs Normal Companies",
+        "height": 500,
+        "width": 750,
+        "updatemenus": [{
+            "buttons": [],
+            "direction": "down",
+            "showactive": True,
+            "x": 0,
+            "xanchor": "center",
+            "y": 1,
+            "yanchor": "top"
+        }]
+    },
+    "frames": []
+}
+
+for year in years:
+    red_scaled = get_scaled_counts_by_state(df, employment_df, year, 1)
+    normal_scaled = get_scaled_counts_by_state(df, employment_df, year, 0)
+
+    frame = {
+        "name": str(year),
+        "data": [
+            go.Choropleth(
+                locations=red_scaled["state"],
+                z=red_scaled["scaled"],
+                locationmode='USA-states',
+                colorscale='Reds',
+                colorbar=dict(title='Red Flag /M Jobs', x=0.46),
+                geo='geo'
+            ),
+            go.Choropleth(
+                locations=normal_scaled["state"],
+                z=normal_scaled["scaled"],
+                locationmode='USA-states',
+                colorscale='Blues',
+                colorbar=dict(title='Normal /M Jobs', x=1.0),
+                geo='geo2'
+            )
+        ]
+    }
+    fig_dict["frames"].append(frame)
+    fig_dict["layout"]["updatemenus"][0]["buttons"].append({
+        "method": "animate",
+        "label": str(year),
+        "args": [[str(year)], {"frame": {"duration": 500, "redraw": True}, "mode": "immediate"}]
+    })
+
+init_red = get_scaled_counts_by_state(df, employment_df, years[0], 1)
+init_normal = get_scaled_counts_by_state(df, employment_df, years[0], 0)
+
+fig_dict["data"] = [
+    go.Choropleth(
+        locations=init_red["state"],
+        z=init_red["scaled"],
+        locationmode='USA-states',
+        colorscale='Reds',
+        colorbar=dict(title='Red Flag /M Jobs', x=0.46),
+        geo='geo',
+        hoverinfo="location+z"
+    ),
+    go.Choropleth(
+        locations=init_normal["state"],
+        z=init_normal["scaled"],
+        locationmode='USA-states',
+        colorscale='Blues',
+        colorbar=dict(title='Normal /M Jobs', x=1.0),
+        geo='geo2',
+        hoverinfo="location+z"
+    )
+]
+
+map1 = go.Figure(fig_dict)
+map1.show()
+
+```
+
+The choropleth map above shows the number of submissions by state, scaled <a href="https://apps.bea.gov/itable/?ReqID=70&step=1&_gl=1*1u15o16*_ga*MTMxODAxNDEwMy4xNzQ1MDEwMTE0*_ga_J4698JNNFT*MTc0NTgwMjYxNy4yLjEuMTc0NTgwMjYyMi41NS4wLjA.#eyJhcHBpZCI6NzAsInN0ZXBzIjpbMSwyOSwyNSwzMSwyNiwyNywzMCwzMF0sImRhdGEiOltbIlRhYmxlSWQiLCI2MDAiXSxbIk1ham9yX0FyZWEiLCIwIl0sWyJTdGF0ZSIsWyIwIl1dLFsiQXJlYSIsWyJYWCJdXSxbIlN0YXRpc3RpYyIsIjE1Il0sWyJVbml0X29mX21lYXN1cmUiLCJMZXZlbHMiXSxbIlllYXIiLFsiLTEiXV0sWyJZZWFyQmVnaW4iLCItMSJdLFsiWWVhcl9FbmQiLCItMSJdXX0="> per million jobs offered in that state</a>. On the left, we display the number of applications from red flag companies, while on the right, we display the number of applications from normal companies. A comparison of these maps highlights the geographical distribution of red flag companies and the trends over time. There is a noticeable difference in the geographic concentration of red flag companies compared to normal ones. Let’s take a closer look at the details.
+
+In 2021, red flag companies were mainly concentrated in **Vermont** and **New Jersey**, with **Oklahoma**, **Virginia**, and **Texas** also showing significant numbers. In 2022 and 2023, the number of submissions from red flag companies increased across various states. In 2024, the number of red flag companies had grown in each state, with **Texas** and **Wyoming** showing particularly noticeable increases. This suggests that, in addition to the overall increase in the number of red flag companies, there is a clear geographical concentration. Meanwhile, normal companies remain primarily clustered along the **East and West Coasts**.
+
+
+```{python}
+#| echo: false
+
+import pandas as pd
+
+df_mismatch = df[
+    (df["state"].notna()) &
+    (df["WORKSITE_STATE"].notna()) &
+    (df["state"] != df["WORKSITE_STATE"]) &
+    (df["red_flag"] == 1)
+]
+
+flows = df_mismatch.groupby(["state", "WORKSITE_STATE"]).size().reset_index(name="count")
+
+
+df_mismatch = df[
+    (df["state"].notna()) &
+    (df["WORKSITE_STATE"].notna()) &
+    (df["state"] != df["WORKSITE_STATE"]) &
+    (df["red_flag"] == 1)
+]
+
+years = sorted(df_mismatch['lottery_year'].dropna().unique())
+
+state_coords = {
+    'AL': (-86.8287, 32.7794), 'AK': (-152.2782, 64.0685), 'AZ': (-111.6602, 34.2744),
+    'AR': (-92.4426, 34.8938), 'CA': (-119.4696, 37.1841), 'CO': (-105.5478, 38.9972),
+    'CT': (-72.7273, 41.6219), 'DE': (-75.5050, 38.9896), 'DC': (-77.0147, 38.9101),
+    'FL': (-82.4497, 28.6305), 'GA': (-83.4426, 32.6415), 'HI': (-156.3737, 20.2927),
+    'ID': (-114.6130, 44.3509), 'IL': (-89.1965, 40.0417), 'IN': (-86.2816, 39.8942),
+    'IA': (-93.4960, 42.0751), 'KS': (-98.3804, 38.4937), 'KY': (-85.3021, 37.5347),
+    'LA': (-91.9968, 31.0689), 'ME': (-69.2428, 45.3695), 'MD': (-76.7909, 39.0550),
+    'MA': (-71.8083, 42.2596), 'MI': (-85.4102, 44.3467), 'MN': (-94.3053, 46.2807),
+    'MS': (-89.6678, 32.7364), 'MO': (-92.4580, 38.3566), 'MT': (-109.6333, 47.0527),
+    'NE': (-99.7951, 41.5378), 'NV': (-116.6312, 39.3289), 'NH': (-71.5811, 43.6805),
+    'NJ': (-74.6728, 40.1907), 'NM': (-106.1126, 34.4071), 'NY': (-75.5268, 42.9538),
+    'NC': (-79.3877, 35.5557), 'ND': (-100.4659, 47.4501), 'OH': (-82.7937, 40.2862),
+    'OK': (-97.4943, 35.5889), 'OR': (-120.5583, 43.9336), 'PA': (-77.7996, 40.8781),
+    'RI': (-71.5562, 41.6762), 'SC': (-80.8964, 33.9169), 'SD': (-100.2263, 44.4443),
+    'TN': (-86.3505, 35.8580), 'TX': (-99.3312, 31.4757), 'UT': (-111.6703, 39.3055),
+    'VT': (-72.6658, 44.0687), 'VA': (-78.8537, 37.5215), 'WA': (-120.4472, 47.3826),
+    'WV': (-80.6227, 38.6409), 'WI': (-89.9941, 44.6243), 'WY': (-107.5512, 42.9957)
+}
+
+max_outgoing = df_mismatch.groupby(['lottery_year', 'state']).size().groupby('lottery_year').sum().max()
+max_incoming = df_mismatch.groupby(['lottery_year', 'WORKSITE_STATE']).size().groupby('lottery_year').sum().max()
+max_value = max(max_outgoing, max_incoming)
+sizeref = 2.0 * max_value / (80**2)
+
+
+def attach_coords(df, state_col):
+    df["lon"] = df[state_col].map(lambda x: state_coords.get(x, (None, None))[0])
+    df["lat"] = df[state_col].map(lambda x: state_coords.get(x, (None, None))[1])
+    return df.dropna(subset=["lon", "lat"])
+
+frames = []
+buttons = []
+
+for year in years:
+    df_year = df_mismatch[df_mismatch["lottery_year"] == year]
+    flows = df_year.groupby(["state", "WORKSITE_STATE"]).size().reset_index(name="count")
+    outgoing = flows.groupby("state")["count"].sum().reset_index(name="outgoing_count")
+    incoming = flows.groupby("WORKSITE_STATE")["count"].sum().reset_index(name="incoming_count")
+
+    out_bubble = attach_coords(outgoing, "state")
+    in_bubble = attach_coords(incoming, "WORKSITE_STATE")
+
+    year_data = []
+
+    year_data.append(go.Scattergeo(
+        lon=out_bubble["lon"],
+        lat=out_bubble["lat"],
+        text=out_bubble.apply(lambda row: f"{row['state']}<br>Outgoing: {row['outgoing_count']}", axis=1),
+        marker=dict(size=out_bubble["outgoing_count"]*2, sizeref=sizeref, color='red', sizemode='area', opacity=0.6),
+        name="Outgoing",
+        mode="markers",
+        hoverinfo="text"
+    ))
+
+    year_data.append(go.Scattergeo(
+        lon=in_bubble["lon"],
+        lat=in_bubble["lat"],
+        text=in_bubble.apply(lambda row: f"{row['WORKSITE_STATE']}<br>Incoming: {row['incoming_count']}", axis=1),
+        marker=dict(size=in_bubble["incoming_count"]*2, sizeref=sizeref, color='blue', sizemode='area', opacity=0.6),
+        name="Incoming",
+        mode="markers",
+        hoverinfo="text"
+    ))
+
+
+
+    frames.append(go.Frame(data=year_data, name=str(year)))
+    buttons.append({
+        "label": str(year),
+        "method": "animate",
+        "args": [[str(year)], {"frame": {"duration": 500, "redraw": True}, "mode": "immediate"}]
+    })
+
+map2 = go.Figure(
+    data=frames[0].data,
+    frames=frames,
+    layout=go.Layout(
+        title="Worksite vs. Employer State Mismatch: Incoming and Outgoing Flows by State",
+        geo=dict(
+            scope="usa",
+            projection_type="albers usa",
+            showland=True,
+            landcolor='rgb(245, 245, 245)',
+            subunitcolor='rgb(200, 200, 200)'
+        ),
+        updatemenus=[{
+            "buttons": buttons,
+            "direction": "down",
+            "showactive": True,
+            "x": 0.1,
+            "xanchor": "center",
+            "y": 0.95,
+            "yanchor": "top"
+        }],
+        margin=dict(l=0, r=0, t=40, b=0)
+    )
+)
+
+map2.show()
+
+```
+
+In the application data, the state of the company's registration may differ from the state where the employee actually works. We refer to the state where the employee actually works as the "incoming" state, which receives employees from companies based in other states. Conversely, the state where the company is registered is called the "outgoing" state, indicating that companies in that state are sending employees to other states for work. Here, we focus only on the submissions from red flag companies.
+
+From the map above, we can observe that in 2021, **Vermont**, **New Jersey**, and **Oklahoma** had large blue bubbles. This indicates that red flag companies in these states were sending employees to other states. **Texas** and **California** were the main incoming states, but Texas had a higher number of outgoing employees compared to incoming employees. Comparing this to subsequent years, we find that Texas consistently showed a large incoming number. In 2023 and 2024, incoming employees from Texas exceeded outgoing employees. In contrast, California's outgoing number was relatively small in 2021 but surpassed incoming employees in 2024.
+
+
+## Conclusion
+
+This analysis identifies potential features of red flag companies, such as **lower salaries**, **smaller company sizes**, and **geographical differences in distribution**. Additionally, we observe variations in the patterns of outgoing companies, with changes in the number of employees being sent or received across states over the years. These findings provide valuable insights for government agencies, assisting them in identifying potential red flag companies and improving the monitoring of the H-1B visa application process.

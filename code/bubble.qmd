@@ -1,0 +1,117 @@
+---
+title: "Bubble plot"
+format: html
+embed-resources: true
+---
+
+```{python}
+import pandas as pd
+import numpy as np
+import altair as alt
+
+# Load data
+df = pd.read_csv("../data/cleaned/data.csv")
+
+# Filter for target years
+df = df[df["lottery_year"].between(2021, 2024)]
+
+# Create EMP_SIZE_GROUP with 4 bins
+bins = [0, 100, 1000, 10000, float("inf")]
+labels = ["0–100", "101–1K", "1K–10K", "10K+"]
+df["EMP_SIZE_GROUP"] = pd.cut(df["NUM_OF_EMP_IN_US"], bins=bins, labels=labels)
+
+# Drop NAs
+df = df.dropna(subset=["EMP_SIZE_GROUP", "FEIN", "lottery_year", "red_flag"])
+
+# Create readable company type labels
+df["Company Type"] = df["red_flag"].map({0: "Normal", 1: "Red Flag"})
+
+# ----------------------------------------
+# Bar Chart – Total company counts by Company Type for each year
+# ----------------------------------------
+
+# Use FEIN for distinct companies
+year_group = df.drop_duplicates(subset=["FEIN", "lottery_year", "red_flag"]).groupby(
+    ["lottery_year", "Company Type"], observed=False
+).size().reset_index(name="num_companies")
+
+# Altair 5 selection_point
+year_select = alt.selection_point(fields=["lottery_year"], name="Select")
+
+# Bar chart
+bar = alt.Chart(year_group).mark_bar().encode(
+    x=alt.X("lottery_year:O", title="Year", axis=alt.Axis(labelAngle=0)),
+    y=alt.Y("num_companies:Q", title="Number of Companies"),
+    color=alt.condition(
+    year_select,
+    alt.Color(
+        "Company Type:N",
+        title="Company Type",
+        scale=alt.Scale(domain=["Normal", "Red Flag"], range=["#77CDFF", "#F95454"])
+    ),
+    alt.value("gainsboro")
+    ),
+    tooltip=["lottery_year:O", "Company Type:N", "num_companies:Q"]
+).add_params(
+    year_select
+).properties(
+    height=200,
+    width=550,
+    title="Company Type Counts by Year"
+)
+
+# ----------------------------------------
+# Bubble Chart – Registration stats by size, company type, and selected year
+# ----------------------------------------
+
+bubble_df = df.groupby(["lottery_year", "Company Type", "EMP_SIZE_GROUP"], observed=False).agg(
+    num_registrations=("FEIN", "count"),
+    num_companies=("FEIN", "nunique")
+).reset_index()
+
+bubble_df["avg_regs_per_company"] = (
+    bubble_df["num_registrations"] / bubble_df["num_companies"]
+)
+
+bubble = alt.Chart(bubble_df).transform_filter(
+    year_select
+).mark_circle().encode(
+    x=alt.X(
+        "EMP_SIZE_GROUP:N",
+        title="Employer Size Group",
+        sort=["0–100", "101–1K", "1K–10K", "10K+"],
+        axis=alt.Axis(labelAngle=0)
+    ),
+    y=alt.Y(
+    "num_registrations:Q",
+    title="Total Registrations",
+    scale=alt.Scale(domain=[0, 30000])
+    ),
+    size=alt.Size("num_companies:Q", title="Number of Companies",
+                  scale=alt.Scale(range=[100, 2500])),
+    color=alt.Color(
+    "Company Type:N",
+    title="Company Type",
+    scale=alt.Scale(domain=["Normal", "Red Flag"], range=["#77CDFF", "#F95454"])
+    ),
+    tooltip=[
+        alt.Tooltip("EMP_SIZE_GROUP:N", title="Size Group"),
+        alt.Tooltip("Company Type:N", title="Company Type"),
+        alt.Tooltip("num_companies:Q", title="Number of Companies"),
+        alt.Tooltip("num_registrations:Q", title="Registrations"),
+        alt.Tooltip("avg_regs_per_company:Q", format=".2f", title="Avg Registrations/Company")
+    ]
+).properties(
+    height=250,
+    width=550,
+    title="H1B Registrations by Employer Size"
+)
+
+
+# ----------------------------------------
+# Combine and Export
+# ----------------------------------------
+final_chart = bar & bubble
+final_chart
+
+```
